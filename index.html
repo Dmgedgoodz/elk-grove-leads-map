@@ -15,11 +15,48 @@ const C={new:["#888","Not yet approached"],approached:["#f28c28","Approached, no
 const map=L.map("map").setView([38.4088,-121.3716],12);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
 const esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const cnt={new:0,approached:0,signed:0};
-for(const [nm,ad,ph,la,lo,st] of DATA){cnt[st]++;
- L.circleMarker([la,lo],{radius:6,color:"#333",weight:1,fillColor:C[st][0],fillOpacity:.9}).addTo(map)
- .bindPopup("<b>"+esc(nm)+"</b><br>"+(esc(ad)||"Address not listed")+"<br>"+(esc(ph)||"Phone not listed")+"<br>Status: "+C[st][1]);}
-const lg=L.control({position:"topright"});lg.onAdd=()=>{const d=L.DomUtil.create("div","legend");d.innerHTML="<b>Leads</b><br>"+Object.keys(C).map(k=>'<i style="background:'+C[k][0]+'"></i>'+C[k][1]+": "+cnt[k]).join("<br>");return d};lg.addTo(map);
+const BT=String.fromCharCode(96).repeat(3);
+const KEY="egLeadsStatus";let S={};try{S=JSON.parse(localStorage.getItem(KEY)||"{}")}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const M=[];
+for(const [nm,ad,ph,la,lo,st] of DATA){const id=nm+"|"+la+"|"+lo;
+ const m=L.circleMarker([la,lo],{radius:6,color:"#333",weight:1,fillOpacity:.9}).addTo(map);
+ M.push({id,nm,ad,ph,base:st,m});m.bindPopup(()=>pop(id));}
+const rec=o=>S[o.id]||{};const cur=o=>(rec(o).status)||o.base;
+function pop(id){const o=M.find(x=>x.id===id),r=rec(o),s=cur(o),d=document.createElement("div");
+ d.innerHTML="<b>"+esc(o.nm)+"</b><br>"+(esc(o.ad)||"Address not listed")+"<br>"+(esc(o.ph)||"Phone not listed")+"<br>Status: <span class=st>"+C[s][1]+"</span>"+(r.date?" ("+esc(r.date)+")":"")+
+ "<div style='margin:6px 0'>"+[["new","Not approached"],["approached","Approached"],["signed","Signed"]].map(([k,t])=>"<button data-s="+k+(k===s?" style='font-weight:bold;outline:2px solid #333'":"")+">"+t+"</button> ").join("")+"</div>"+
+ "<input class=nt placeholder='Note (optional)' maxlength=200 style='width:95%' value=\""+esc(r.note||"")+"\">";
+ d.querySelectorAll("button").forEach(b=>b.onclick=()=>{S[id]={status:b.dataset.s,note:d.querySelector(".nt").value.trim(),date:today()};save();refresh();o.m.setPopupContent(pop(id))});
+ d.querySelector(".nt").onchange=e=>{S[id]={status:s,note:e.target.value.trim(),date:today()};save()};
+ return d;}
+let lgEl;
+function refresh(){const cnt={new:0,approached:0,signed:0};for(const o of M){const s=cur(o);cnt[s]++;o.m.setStyle({fillColor:C[s][0]})}
+ if(lgEl)lgEl.innerHTML="<b>Leads</b><br>"+Object.keys(C).map(k=>'<i style="background:'+C[k][0]+'"></i>'+C[k][1]+": "+cnt[k]).join("<br>");}
+const lg=L.control({position:"topright"});lg.onAdd=()=>{lgEl=L.DomUtil.create("div","legend");return lgEl};lg.addTo(map);refresh();
+const cell=s=>String(s||"").replace(/\|/g,"\\|").replace(/\n/g," ");
+function md(){let t="# Elk Grove Leads Status - "+today()+"\n\n| Name | Address | Phone | Status | Note | Date |\n|---|---|---|---|---|---|\n";
+ for(const o of M){const s=cur(o);if(s==="new")continue;const r=rec(o);t+="| "+[o.nm,o.ad,o.ph,C[s][1],r.note,r.date].map(cell).join(" | ")+" |\n";}
+ return t+"\n"+BT+"json\n"+JSON.stringify(S)+"\n"+BT+"\n";}
+function dl(name,txt,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click();}
+async function exp(){const t=md(),n="Elk Grove Leads Status - "+today()+".md",f=new File([t],n,{type:"text/markdown"});
+ try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:n});return}
+  if(navigator.share){await navigator.share({title:n,text:t});return}}catch(e){if(e.name==="AbortError")return}
+ dl(n,t,"text/markdown");}
+const LAB={"not yet approached":"new","not approached":"new","approached, not signed":"approached","approached":"approached","signed / subscribed":"signed","signed":"signed"};
+async function imp(file){const t=await file.text();let n=0;const byName={};for(const o of M)(byName[o.nm]=byName[o.nm]||[]).push(o);
+ try{const j=JSON.parse(t.trim());if(j&&typeof j==="object"){for(const k in j)if(M.some(o=>o.id===k)){S[k]=j[k];n++}}}catch(e){}
+ if(!n){const jm=t.match(new RegExp(BT+"json\\n([\\s\\S]*?)\\n"+BT));if(jm){try{const j=JSON.parse(jm[1]);for(const k in j)if(M.some(o=>o.id===k)){S[k]=j[k];n++}}catch(e){}}}
+ if(!n)for(const line of t.split("\n")){if(!/^\|/.test(line)||/^\|\s*(Name|---)/.test(line))continue;
+  const c=line.replace(/^\||\|$/g,"").split(/(?<!\\)\|/).map(x=>x.trim().replace(/\\\|/g,"|"));if(c.length<6)continue;
+  const s=LAB[c[3].toLowerCase()];if(!s)continue;const os=(byName[c[0]]||[]).filter(o=>!c[1]||o.ad===c[1]);const o=os[0]||(byName[c[0]]||[])[0];
+  if(o){S[o.id]={status:s,note:c[4],date:c[5]||today()};n++;}}
+ save();refresh();alert("Imported "+n+" lead statuses.");}
+const tb=L.control({position:"bottomleft"});tb.onAdd=()=>{const d=L.DomUtil.create("div","legend");d.innerHTML="<button id=exp>Export to Vault</button> <button id=imp>Import</button><input id=impf type=file accept='.md,.json,.txt,text/*' hidden>";
+ L.DomEvent.disableClickPropagation(d);return d};tb.addTo(map);
+document.getElementById("exp").onclick=exp;document.getElementById("imp").onclick=()=>document.getElementById("impf").click();
+document.getElementById("impf").onchange=e=>{if(e.target.files[0])imp(e.target.files[0]);e.target.value="";};
 const ban=document.getElementById("ban");let dp;const standalone=matchMedia("(display-mode: standalone)").matches;
 try{if(!localStorage.getItem("banOff")&&!standalone)ban.hidden=false}catch(e){ban.hidden=standalone}
 document.getElementById("dis").onclick=()=>{ban.hidden=true;try{localStorage.setItem("banOff","1")}catch(e){}};
